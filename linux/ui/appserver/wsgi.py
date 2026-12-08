@@ -12,7 +12,7 @@ CORS(app, resource={r"/*":{"orgins":"*"}}, supports_credentials=True)
 @app.route('/create', methods=['GET'])
 def create():
     print("create in")
-    chatrobot.createGroup();
+    chatrobot.createGroup(request.args.get('name') or '');
     return jsonify({'result':"success"});
 
 @app.route('/groups', methods=['GET'])

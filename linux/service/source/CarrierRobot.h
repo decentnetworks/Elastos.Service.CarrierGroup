@@ -89,6 +89,7 @@ namespace chatrobot {
         std::vector<TargetCandidate> memberCandidates();
         std::mutex mMemberCmdMutex;
         void updateNickNameCmd(const std::vector<std::string> &args);
+        bool setGroupName(const std::string& name);
         void deleteGroupCmd(const std::vector<std::string> &args);
         void agentCmd(const std::vector<std::string> &args);
         void signerCmd(const std::vector<std::string> &args);
@@ -118,6 +119,7 @@ namespace chatrobot {
         std::shared_ptr<std::string> resolveMemberDisplayName(const char *friendid, const char *display_name);
         bool isRealMemberName(const char *friendid, const std::string &name);
         int applySelfDisplayName(int service_id);
+        void loadInitialGroupName(const char* data_dir);
         bool requestAgentFriend(const std::string &address, std::string &error_message);
         std::string buildSignerProofPayload(std::time_t timestamp);
         std::string joinedSigners();
@@ -167,6 +169,7 @@ namespace chatrobot {
         std::shared_ptr<DatabaseProxy> mDatabaseProxy;
         int mStatus;
         int mMySocketFd;
+        int mServiceId = 0;
         // First time this group pulled Express (us). Parked before it = backlog.
         std::time_t mExpressSince = 0;
         std::function <void(const std::string)> mCarrierCallBack;

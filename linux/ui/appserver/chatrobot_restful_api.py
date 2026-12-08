@@ -5,8 +5,10 @@ LIB_PATH = Path(__file__).resolve().with_name("libcarrierManager.so")
 carrierManager = cdll.LoadLibrary(str(LIB_PATH))
 carrierManager.start.argtypes = [c_char_p, c_int, c_char_p]
 carrierManager.start.restype = None
-carrierManager.createGroup.argtypes = []
+carrierManager.createGroup.argtypes = [c_char_p]
 carrierManager.createGroup.restype = None
+carrierManager.setGroupName.argtypes = [c_int, c_char_p]
+carrierManager.setGroupName.restype = c_int
 carrierManager.addAgent.argtypes = [c_int, c_char_p]
 carrierManager.addAgent.restype = c_int
 carrierManager.removeAgent.argtypes = [c_int, c_char_p]
@@ -21,10 +23,16 @@ def start(ip, port, data_dir):
     print(hostname, manager_port, data_dir_bytes)
     carrierManager.start(hostname, manager_port, data_dir_bytes)
 
-def createGroup():
+def createGroup(name=""):
     print("createGroup in");
-    carrierManager.createGroup()
+    raw = "" if name is None else str(name)
+    carrierManager.createGroup(raw.encode("utf-8"))
     print("createGroup out");
+
+def setGroupName(group_id, name):
+    group_id_int = int(group_id)
+    raw = "" if name is None else str(name)
+    return int(carrierManager.setGroupName(group_id_int, raw.encode("utf-8")))
 
 def addAgent(group_id, address):
     group_id_int = int(group_id)

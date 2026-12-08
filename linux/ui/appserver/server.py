@@ -25,9 +25,24 @@ def hello():
 
 @app.route('/create', methods=['GET'])
 def create():
-    chatrobot.createGroup();
+    name = request.args.get('name') or ''
+    chatrobot.createGroup(name);
     print("create");
     return jsonify({'result':"success"});
+
+@app.route('/group/name', methods=['GET'])
+def set_group_name():
+    group_id = request.args.get('group_id')
+    name = request.args.get('name') or ''
+    if not group_id or not name.strip():
+        return jsonify({'code':1, 'error':'missing group_id or name'}), 400
+    try:
+        ret = chatrobot.setGroupName(group_id, name)
+    except ValueError:
+        return jsonify({'code':1, 'error':'bad group_id'}), 400
+    if ret != 0:
+        return jsonify({'code':2, 'error':'rename failed (service may not be ready)'}), 500
+    return jsonify({'code':0, 'group_id':str(group_id)})
 
 @app.route('/groups', methods=['GET'])
 def list_groups():

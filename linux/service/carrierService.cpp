@@ -106,6 +106,11 @@ void carrierService::runCommandThread(int sockfd) {
                 if (!mCarrierRobot->removeAgentByUserId(user_id, err)) {
                     Log::I(Log::TAG, "runCommandThread remove agent failed: %s", err.c_str());
                 }
+            } else if (cmd == Command_SetGroupName) {
+                std::string name = cmd_json.value("name", "");
+                if (!mCarrierRobot->setGroupName(name)) {
+                    Log::I(Log::TAG, "runCommandThread set group name failed");
+                }
             }
         } catch (std::exception &e) {
             Log::I(Log::TAG, "runCommandThread parse command failed: %s", e.what());

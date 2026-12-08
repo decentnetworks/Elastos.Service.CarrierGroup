@@ -33,6 +33,7 @@ public:
                                 int member_count);
 
     void updateGroupNickName(std::string friendid, std::string nickname);
+    bool updateGroupNickNameByService(int service_id, std::string nickname);
     void updateGroupAddress(int service, std::string friend_id);
 
     void addGroup(std::string friendid,

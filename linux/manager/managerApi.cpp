@@ -16,10 +16,21 @@ void start(char *ip, int port, char *data_root_dir) {
     }
 }
 
-void createGroup() {
+void createGroup(const char *name) {
     printf("api createGroup in\n");
-    mManager.createGroup();
+    mManager.createGroup(name == nullptr ? std::string() : std::string(name));
     printf("api createGroup out\n");
+}
+int setGroupName(int service_id, const char *name) {
+    std::string err;
+    bool ok = mManager.setGroupName(service_id,
+                                    name == nullptr ? std::string() : std::string(name),
+                                    err);
+    if (!ok) {
+        printf("api setGroupName failed: %s\n", err.c_str());
+        return -1;
+    }
+    return 0;
 }
 void removeGroup(int service_id) {
     printf("api removeGroup in\n");

@@ -8,6 +8,18 @@
 #include "DatabaseProxy.h"
 #include "../../common/Log.hpp"
 
+namespace {
+std::string sqlEscape(const std::string &value) {
+    std::string out;
+    out.reserve(value.size());
+    for (size_t i = 0; i < value.size(); i++) {
+        if (value[i] == '\'') out += "''";
+        else out.push_back(value[i]);
+    }
+    return out;
+}
+}
+
 DatabaseProxy::DatabaseProxy() {
     mGroupList = std::make_shared<std::vector<std::shared_ptr<GroupInfo>>>();
 }
@@ -68,7 +80,7 @@ void DatabaseProxy::updateGroupNickName(std::string friendid, std::string nickna
     if (group_info.get() != nullptr) {
         group_info->Lock();
         group_info->setNickName(nickname);
-        t_strSql = "update group_table set NickName='" + nickname + "'";
+        t_strSql = "update group_table set NickName='" + sqlEscape(nickname) + "'";
         t_strSql += " where Friendid='" + group_info->getAddress() + "';";
         group_info->UnLock();
         printf( "t_strSql: %s\n",
@@ -81,6 +93,27 @@ void DatabaseProxy::updateGroupNickName(std::string friendid, std::string nickna
         }
     }
 
+}
+
+bool DatabaseProxy::updateGroupNickNameByService(int service_id, std::string nickname) {
+    std::shared_ptr<GroupInfo> group_info = this->getGroupInfo(service_id);
+    if (group_info.get() == nullptr) {
+        return false;
+    }
+    MUTEX_LOCKER locker_sync_data(_SyncedGroupList);
+    group_info->Lock();
+    group_info->setNickName(nickname);
+    int sid = group_info->getServiceId();
+    group_info->UnLock();
+    std::string t_strSql = "update group_table set NickName='" + sqlEscape(nickname) + "'";
+    t_strSql += " where ServiceId='" + std::to_string(sid) + "';";
+    char *errMsg = NULL;
+    int rv = sqlite3_exec(mDb, t_strSql.c_str(), callback, this, &errMsg);
+    if (rv != SQLITE_OK) {
+        printf("SQLite update updateGroupNickNameByService error: %s\n", errMsg);
+        return false;
+    }
+    return true;
 }
 
 void DatabaseProxy::addGroup(std::string friendid,
@@ -96,7 +129,7 @@ void DatabaseProxy::addGroup(std::string friendid,
             friendid, nickname, data_dir, 0, service_id);
     mGroupList->push_back(group_info);
     t_strSql = "insert into group_table values(NULL,'" + friendid + "'";
-    t_strSql += ",'" + nickname + "'";
+    t_strSql += ",'" + sqlEscape(nickname) + "'";
     t_strSql += ",'" + data_dir + "'";
     t_strSql += ",'" + std::to_string(member_count) + "'";
     t_strSql += ",'" + std::to_string(service_id) + "'";

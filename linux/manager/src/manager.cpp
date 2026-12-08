@@ -14,6 +14,8 @@
 #include "../../common/FileUtils.hpp"
 #include "../../common/CommonVar.h"
 #include "../../common/Log.hpp"
+#include "../../common/GroupName.h"
+#include <fstream>
 
 manager::manager() {
     mDataBaseProxy = std::make_shared<DatabaseProxy>();
@@ -165,8 +167,18 @@ void manager::_updateGroupMemberCount(std::string friendid, int member_count) {
 }
 
 int manager::createGroup() {
+    return createGroup("");
+}
+
+int manager::createGroup(const std::string& name) {
     printf("manager createGroup in ready:%d\n", mIsReady?1:0);
-    sendMsgToWorkThread("{\"cmd\":1}");
+    json msg;
+    msg["cmd"] = CreateGroup;
+    std::string clean = chatrobot::sanitizeGroupName(name);
+    if (!clean.empty()) {
+        msg["name"] = clean;
+    }
+    sendMsgToWorkThread(msg.dump());
     return 0;
 }
 
@@ -180,14 +192,25 @@ void manager::sendMsgToWorkThread(std::string msg) {
     mQueue_cond.notify_one();
 }
 
-int manager::_createGroup() {
+int manager::_createGroup(const std::string& name) {
     int service_id = ++mServiceId;
     //创建目录data dir
     int iPid = (int)getpid();
     printf("manager::_createGroup, service_id:%d, iPid:%d\n", service_id, iPid);
     const std::string data_dir = mRootDir + std::string("/carrierService") + std::to_string(service_id)+std::string("/");
     FileUtils::mkdirs(data_dir.c_str(), S_IRWXU);
-    mDataBaseProxy->addGroup("", "", data_dir, 0, service_id);
+    std::string clean = chatrobot::sanitizeGroupName(name);
+    mDataBaseProxy->addGroup("", clean, data_dir, 0, service_id);
+    // The service reads this before it publishes its address, so the first
+    // friend accept already shows the name. No file means today's fallback.
+    if (!clean.empty()) {
+        std::ofstream out(data_dir + "initial-name.txt", std::ios::out | std::ios::trunc);
+        if (!out) {
+            printf("manager::_createGroup failed to write initial name for %d\n", service_id);
+        } else {
+            out << clean;
+        }
+    }
     std::async(&manager::_bindService, this, service_id, data_dir);
 
     return 0;
@@ -216,23 +239,36 @@ void manager::runWorkThread() {
                     //recovery db
                     this->_recoveryGroupInfo();
                     //判断是否有临时消息
-                    if (!mTmpQueue.empty()) {
+                    while (!mTmpQueue.empty()) {
                         std::shared_ptr<std::string> tmp = mTmpQueue.front();
-                        while (tmp.get() != nullptr) {
-                            this->_createGroup();
-                            mTmpQueue.pop();
-                            tmp = std::move(mTmpQueue.front());
+                        mTmpQueue.pop();
+                        std::string queued_name;
+                        if (tmp.get() != nullptr) {
+                            try {
+                                auto queued = json::parse(tmp->c_str());
+                                if (queued.is_object()
+                                    && queued.find("name") != queued.end()
+                                    && queued["name"].is_string()) {
+                                    queued_name = queued["name"].get<std::string>();
+                                }
+                            } catch (std::exception &) {
+                                // Older queued item was the marker "create_group".
+                            }
                         }
+                        this->_createGroup(queued_name);
                     }
                     break;
                 }
                 case CreateGroup: {
                     printf("runWorkThread, CreateGroup mIsReady:%d, iPid:%d\n", (mIsReady == true)?1:0, iPid);
+                    std::string create_name;
+                    if (msg_json.find("name") != msg_json.end() && msg_json["name"].is_string()) {
+                        create_name = msg_json["name"].get<std::string>();
+                    }
                     if (!mIsReady) {
-                        //临时存储消息
-                        mTmpQueue.push(std::make_shared<std::string>("create_group"));
+                        mTmpQueue.push(result);
                     } else {
-                        this->_createGroup();
+                        this->_createGroup(create_name);
                     }
                     break;
                 }
@@ -397,6 +433,30 @@ bool manager::addAgent(int service_id, const std::string &address, std::string &
     cmd_msg["address"] = address;
     if (!_sendCommandToService(service_id, cmd_msg.dump())) {
         err = "service socket not ready";
+        return false;
+    }
+    return true;
+}
+
+bool manager::setGroupName(int service_id, const std::string &name, std::string &err) {
+    std::string clean = chatrobot::sanitizeGroupName(name);
+    if (service_id <= 0 || clean.empty()) {
+        err = "missing group id or name";
+        return false;
+    }
+    if (mDataBaseProxy->getGroupInfo(service_id).get() == nullptr) {
+        err = "group not found";
+        return false;
+    }
+    json cmd_msg;
+    cmd_msg["cmd"] = Command_SetGroupName;
+    cmd_msg["name"] = clean;
+    if (!_sendCommandToService(service_id, cmd_msg.dump())) {
+        err = "service socket not ready";
+        return false;
+    }
+    if (!mDataBaseProxy->updateGroupNickNameByService(service_id, clean)) {
+        err = "saved on the running group, but the manager db was not updated";
         return false;
     }
     return true;

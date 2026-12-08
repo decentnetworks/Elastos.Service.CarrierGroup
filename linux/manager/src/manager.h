@@ -21,6 +21,8 @@ public:
     void start(std::string ip, int port, std::string data_root_dir);
     void stop();
     int createGroup();
+    int createGroup(const std::string& name);
+    bool setGroupName(int service_id, const std::string& name, std::string& err);
     void runCommunicationThread();
     void recvServiceMsgThread(int client_fd);
     void runWorkThread();
@@ -28,7 +30,7 @@ public:
     std::shared_ptr<std::vector<std::shared_ptr<GroupInfo>>> getGroupList();
 private:
     void sendMsgToWorkThread(std::string msg);
-    int _createGroup();
+    int _createGroup(const std::string& name);
     void _removeGroup(std::string address, int socket_fd);
     void _updateGroupNickName(std::string friendid, std::string nick_name);
     void _updateGroupAddress(int service_id, std::string address);

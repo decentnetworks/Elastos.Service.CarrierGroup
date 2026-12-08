@@ -25,6 +25,8 @@ using namespace std;
 #include <Log.hpp>
 #include <json.hpp>
 #include <CommonVar.h>
+#include <GroupName.h>
+#include <fstream>
 #include <ThirdParty/CompatibleFileSystem.hpp>
 #include <Command/ChatRobotCmd.hpp>
 #include <Tools/CommandText.h>
@@ -384,9 +386,7 @@ namespace chatrobot {
             display_name = base_name + "-" + std::to_string(service_id);
         }
 
-        if (display_name.size() > ELA_MAX_USER_NAME_LEN) {
-            display_name.resize(ELA_MAX_USER_NAME_LEN);
-        }
+        display_name = sanitizeGroupName(display_name);
         return std::make_shared<std::string>(display_name);
     }
 
@@ -788,12 +788,27 @@ namespace chatrobot {
         mDatabaseProxy->closeDb();
     }
 
+    void CarrierRobot::loadInitialGroupName(const char *data_dir) {
+        auto existing = mDatabaseProxy->getGroupNickName();
+        if (existing.get() != nullptr && !sanitizeGroupName(*existing).empty()) {
+            return;
+        }
+        std::ifstream in(std::string(data_dir) + "/initial-name.txt");
+        if (!in) return;
+        std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::string name = sanitizeGroupName(raw);
+        if (name.empty()) return;
+        mDatabaseProxy->updateGroupNickName(std::make_shared<std::string>(name));
+    }
+
     int CarrierRobot::start(const char *data_dir, int service_id, int my_socket_fd) {
         mMySocketFd = my_socket_fd;
+        mServiceId = service_id;
         ElaOptions carrierOpts;
         ElaCallbacks carrierCallbacks;
         mLocalPath = std::make_shared<std::string>(data_dir);
         mDatabaseProxy->startDb(data_dir);
+        loadInitialGroupName(data_dir);
         seedFloodGuard();
         memset(&carrierOpts, 0, sizeof(carrierOpts));
         memset(&carrierCallbacks, 0, sizeof(carrierCallbacks));
@@ -1574,27 +1589,51 @@ namespace chatrobot {
         return nick_name;
     }
 
-    void CarrierRobot::updateNickNameCmd(const std::vector<std::string> &args) {
-        MUTEX_LOCKER locker_sync_data(_mReplyMessage);
-        if (args.size() >= 3) {
-            // Do() appends the sender's userid as the last token; the name is
-            // everything in between, so "/update CSTU Internship" keeps both words.
-            const std::string friend_id = args.back();
-            std::string nick_name;
-            for (size_t i = 1; i + 1 < args.size(); i++) {
-                if (!nick_name.empty()) nick_name += " ";
-                nick_name += args[i];
-            }
-            if (mCreaterFriendId.get() != nullptr && nick_name.size() <= 64
-                && (*mCreaterFriendId.get()).compare((friend_id)) == 0) {
-                mDatabaseProxy->updateGroupNickName(std::make_shared<std::string>(nick_name));
-                json msg;
-                msg["cmd"] =Command_UpdateNickName;
-                msg["friendid"] = mAddress.c_str();
-                msg["nickname"] = nick_name.c_str();
-                sendMsgForManager(dumpJsonForTransport(msg));
-            }
+    bool CarrierRobot::setGroupName(const std::string &raw) {
+        std::string name = sanitizeGroupName(raw);
+        if (name.empty()) return false;
+        mDatabaseProxy->updateGroupNickName(std::make_shared<std::string>(name));
+        int ret = applySelfDisplayName(mServiceId);
+        if (ret != 0) {
+            Log::I(TAG, "setGroupName profile update failed, err=%d", ret);
+            return false;
         }
+        if (!mAddress.empty()) {
+            json msg;
+            msg["cmd"] = Command_UpdateNickName;
+            msg["friendid"] = mAddress.c_str();
+            msg["nickname"] = name.c_str();
+            sendMsgForManager(dumpJsonForTransport(msg));
+        }
+        return true;
+    }
+
+    void CarrierRobot::updateNickNameCmd(const std::vector<std::string> &args) {
+        if (args.size() < 2) return;
+        // Do() appends the sender's userid as the last token; the name is
+        // everything in between, so "/update CSTU Internship" keeps both words.
+        const std::string friend_id = args.back();
+        std::string nick_name;
+        for (size_t i = 1; i + 1 < args.size(); i++) {
+            if (!nick_name.empty()) nick_name += " ";
+            nick_name += args[i];
+        }
+        std::string clean = sanitizeGroupName(nick_name);
+        std::string reply;
+        if (clean.empty()) {
+            reply = "Usage: /update <name>";
+        } else if (!isGroupCreator(friend_id)) {
+            reply = "Only the group's creator can rename it.";
+        } else if (!setGroupName(clean)) {
+            reply = "Could not set the group name.";
+        } else {
+            reply = std::string("Group name set to \xe2\x80\x9c") + clean +
+                    "\xe2\x80\x9d.\n"
+                    "\xe7\xbe\xa4\xe5\x90\x8d\xe5\xb7\xb2\xe6\x94\xb9\xe4\xb8\xba\xe3\x80\x8c" +
+                    clean + "\xe3\x80\x8d\xe3\x80\x82";
+        }
+        MUTEX_LOCKER locker_sync_data(_mReplyMessage);
+        sendCommandResponse(friend_id, reply);
     }
 
     void CarrierRobot::deleteGroupCmd(const std::vector<std::string> &args) {
