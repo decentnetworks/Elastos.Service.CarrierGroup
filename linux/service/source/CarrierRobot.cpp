@@ -845,7 +845,7 @@ namespace chatrobot {
             return;
         }
         out << next;
-        Log::I(TAG, "express cursors repaired: %d (bad values replaced with now, us)", repaired);
+        Log::I(TAG, "express cursors repaired: service=%d count=%d", mServiceId, repaired);
     }
 
     int CarrierRobot::start(const char *data_dir, int service_id, int my_socket_fd) {
@@ -1848,8 +1848,14 @@ namespace chatrobot {
     void CarrierRobot::removeMemberByUserId(const std::string &sender, const std::string &userid, bool block) {
         MUTEX_LOCKER lock(mMemberCmdMutex);
         const std::string verb = block ? "block" : "del";
-        if (isGroupCreator(userid)) {
-            sendCommandResponse(sender, "You can't /" + verb + " yourself.");
+        if (block) {
+            if (const char *why = blockStaffRefusal(isGroupCreator(userid), isGroupMaster(userid),
+                                                    isGroupCreator(sender))) {
+                sendCommandResponse(sender, why);
+                return;
+            }
+        } else if (isGroupCreator(userid)) {
+            sendCommandResponse(sender, "You can't /del yourself.");
             return;
         }
         std::shared_ptr<MemberInfo> m = mDatabaseProxy->getMemberInfo(std::make_shared<std::string>(userid));

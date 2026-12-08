@@ -23,6 +23,13 @@ int main() {
     CHECK(masterListHas(ids, "bbbb"));
     CHECK(!masterListRemove(ids, "aaaa"));
 
+    CHECK(std::string(blockStaffRefusal(true, false, false)) == "The creator can't be blocked.");
+    CHECK(std::string(blockStaffRefusal(true, true, true)) == "The creator can't be blocked.");
+    CHECK(std::string(blockStaffRefusal(false, true, false)) == "Only the creator can block a master.");
+    CHECK(blockStaffRefusal(false, true, true) == nullptr);
+    CHECK(blockStaffRefusal(false, false, false) == nullptr);
+    CHECK(blockStaffRefusal(false, false, true) == nullptr);
+
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

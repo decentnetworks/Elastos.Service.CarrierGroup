@@ -53,6 +53,15 @@ namespace chatrobot {
         return ids.size() != n;
     }
 
+    // A master may not block the creator or another master. The creator may
+    // block a master. nullptr means the block may proceed.
+    inline const char *blockStaffRefusal(bool target_is_creator, bool target_is_master,
+                                         bool sender_is_creator) {
+        if (target_is_creator) return "The creator can't be blocked.";
+        if (target_is_master && !sender_is_creator) return "Only the creator can block a master.";
+        return nullptr;
+    }
+
 }  // namespace chatrobot
 
 #endif
