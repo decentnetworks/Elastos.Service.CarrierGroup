@@ -68,6 +68,9 @@ namespace chatrobot {
         bool addExpressBacklog(const std::string &friend_id, const std::string &message,
                                std::time_t post_time, std::time_t recv_time);
         void dedupeExpressBacklog();
+        // True the first time this offline command is seen (sender, post time, body
+        // hash). False when Express hands the same one out again, so it is not run.
+        bool rememberExpressCommand(const std::string &friend_id, int64_t post_us, uint64_t body_hash);
         // service_meta[key], set to init_value the first time.
         std::time_t getOrInitMeta(const std::string &key, std::time_t init_value);
         std::shared_ptr<std::vector<std::shared_ptr<MessageInfo>>>

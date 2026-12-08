@@ -26,6 +26,7 @@ const std::vector<ChatRobotCmd::CommandInfo> ChatRobotCmd::gCommandInfoList{
         {"approve", "approve",  ChatRobotCmd::Approve,  "Let a join request in. /approve <n>"},
         {"reject", "reject",  ChatRobotCmd::Reject,     "Drop a join request. /reject <n>"},
         {"join", "join",  ChatRobotCmd::JoinMode,       "Who may join. /join open | /join approve | /join"},
+        {"master", "master", ChatRobotCmd::Master,    "Appoint a master. /master add <number|name> | /master remove <number|name> | /master"},
         {"e", "exit",  ChatRobotCmd::DeleteGroup,     "Delete group and exit."},
 
 };
@@ -71,10 +72,16 @@ int ChatRobotCmd::Do(void* context,
         }
 
         // args.back() is the sender's userid (appended by the caller).
-        if (chatrobot::isCreatorOnlyCommand(cmd) && args.size() >= 2
-            && !reinterpret_cast< chatrobot::CarrierRobot *>(context)->isGroupCreator(args.back())) {
-            errMsg = "/" + cmdInfo.mLongCmd + " is for the group's creator. Type /help.";
-            return kCreatorOnly;
+        if (args.size() >= 2) {
+            auto *robot = reinterpret_cast< chatrobot::CarrierRobot *>(context);
+            const bool creator = robot->isGroupCreator(args.back());
+            const bool master = robot->isGroupMaster(args.back());
+            const bool staff = creator || master;
+            if ((chatrobot::isCreatorOnlyCommand(cmd) && !creator)
+                || (chatrobot::isMasterCommand(cmd) && !staff)) {
+                errMsg = "/" + cmdInfo.mLongCmd + " is for the group's creator. Type /help.";
+                return kCreatorOnly;
+            }
         }
         int ret = cmdInfo.mFunc(context, args, errMsg);
         return ret;
@@ -104,9 +111,11 @@ int ChatRobotCmd::Help(void* context,
     std::string msg = "";
     std::string friend_id = "";
     bool is_creator = false;
+    bool is_master = false;
     if (args.size() >= 2) {
         friend_id = args.back();
         is_creator = carrier_robot->isGroupCreator(friend_id);
+        is_master = carrier_robot->isGroupMaster(friend_id);
     }
 
     // One command per line, as a Markdown list so it shows as lines whether
@@ -127,7 +136,18 @@ int ChatRobotCmd::Help(void* context,
         msg += "- /ens register <name> | show (/n)\n";
         msg += "- /profile avatar <https-url> | intro <text> | show (/p)\n";
         msg += "- /unblock <number|userid|name> (/ub)\n";
-        msg += "- /unmute <userid> (/um)";
+        msg += "- /unmute <userid> (/um)\n";
+        msg += "- /master add <number|name> | remove <number|name> | /master";
+    } else if (is_master) {
+        msg += "- /block <number|userid|name> (/b): remove and keep out\n";
+        msg += "- /join open | approve: who may join (/join shows it)\n";
+        msg += "- /pending [page]: join requests waiting\n";
+        msg += "- /approve <n> | /reject <n>: answer join request n\n";
+        msg += "- /agent list (/g): agents in this group\n";
+        msg += "- /signer list (/s): beagles.eth signers\n";
+        msg += "- /ens show (/n): the group's beagles.eth name\n";
+        msg += "- /profile show (/p): the group's profile\n";
+        msg += "Rename, delete, and appointing masters stay with the creator.";
     } else {
         msg += "- /agent list (/g): agents in this group\n";
         msg += "- /signer list (/s): beagles.eth signers\n";
@@ -245,6 +265,12 @@ int ChatRobotCmd::Reject(void *context, const std::vector<std::string> &args,
 int ChatRobotCmd::JoinMode(void *context, const std::vector<std::string> &args,
                            std::string &errMsg) {
     reinterpret_cast< chatrobot::CarrierRobot *>(context)->joinModeCmd(args);
+    return 0;
+}
+
+int ChatRobotCmd::Master(void *context, const std::vector<std::string> &args,
+                         std::string &errMsg) {
+    reinterpret_cast< chatrobot::CarrierRobot *>(context)->masterCmd(args);
     return 0;
 }
 

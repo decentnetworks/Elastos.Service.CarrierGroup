@@ -211,6 +211,16 @@ int manager::_createGroup(const std::string& name) {
             out << clean;
         }
     }
+    // New groups start on approval. The service applies this only when
+    // join.mode is not set yet, so an old group (no file) stays open.
+    {
+        std::ofstream mode(data_dir + "initial-join-mode.txt", std::ios::out | std::ios::trunc);
+        if (!mode) {
+            printf("manager::_createGroup failed to write initial join mode for %d\n", service_id);
+        } else {
+            mode << "approve";
+        }
+    }
     std::async(&manager::_bindService, this, service_id, data_dir);
 
     return 0;

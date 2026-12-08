@@ -5,6 +5,7 @@
 #include <cstdio>
 
 using chatrobot::isCreatorOnlyCommand;
+using chatrobot::isMasterCommand;
 using chatrobot::isSlashCommand;
 
 static int g_fail = 0, g_pass = 0;
@@ -39,13 +40,19 @@ int main() {
     CHECK(!isSlashCommand("/\xe5\xb8\xae\xe5\x8a\xa9"));  // "/" + non-ASCII letter
     CHECK(!isSlashCommand("CGR1 {\"text\":\"/help\"}"));
 
-    CHECK(isCreatorOnlyCommand("b") && isCreatorOnlyCommand("block"));
     CHECK(isCreatorOnlyCommand("d") && isCreatorOnlyCommand("del"));
     CHECK(isCreatorOnlyCommand("u") && isCreatorOnlyCommand("update"));
     CHECK(isCreatorOnlyCommand("e") && isCreatorOnlyCommand("exit"));
-    CHECK(isCreatorOnlyCommand("pending") && isCreatorOnlyCommand("approve") && isCreatorOnlyCommand("reject") && isCreatorOnlyCommand("join"));
+    CHECK(isCreatorOnlyCommand("master"));
+    CHECK(!isCreatorOnlyCommand("b") && !isCreatorOnlyCommand("block"));
+    CHECK(!isCreatorOnlyCommand("pending") && !isCreatorOnlyCommand("approve"));
+    CHECK(!isCreatorOnlyCommand("reject") && !isCreatorOnlyCommand("join"));
+    CHECK(isMasterCommand("b") && isMasterCommand("block"));
+    CHECK(isMasterCommand("pending") && isMasterCommand("approve") && isMasterCommand("reject") && isMasterCommand("join"));
+    CHECK(!isMasterCommand("del") && !isMasterCommand("update") && !isMasterCommand("exit") && !isMasterCommand("master"));
     CHECK(!isCreatorOnlyCommand("help") && !isCreatorOnlyCommand("list") && !isCreatorOnlyCommand("l"));
     CHECK(!isCreatorOnlyCommand("address") && !isCreatorOnlyCommand("agent") && !isCreatorOnlyCommand("ub"));
+    CHECK(!isMasterCommand("help") && !isMasterCommand("ub") && !isMasterCommand("unmute"));
 
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

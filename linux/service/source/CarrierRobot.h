@@ -104,9 +104,11 @@ namespace chatrobot {
         void approveCmd(const std::vector<std::string> &args);
         void rejectCmd(const std::vector<std::string> &args);
         void joinModeCmd(const std::vector<std::string> &args);
+        void masterCmd(const std::vector<std::string> &args);
         bool joinNeedsApproval();
         size_t admitPendingJoins();   // open mode: let held requests in
         bool isGroupCreator(const std::string& friend_id);
+        bool isGroupMaster(const std::string& friend_id);
         bool addAgentByAddress(const std::string& address, std::string& error_message);
         bool removeAgentByUserId(const std::string& user_id, std::string& error_message);
         std::shared_ptr<std::vector<std::shared_ptr<std::string>>> getAgentUserIdList();
@@ -120,6 +122,15 @@ namespace chatrobot {
         bool isRealMemberName(const char *friendid, const std::string &name);
         int applySelfDisplayName(int service_id);
         void loadInitialGroupName(const char* data_dir);
+        void loadInitialJoinMode(const char* data_dir);
+        void repairExpressStateFile(const char* data_dir);
+        std::vector<std::string> masterIds();
+        void saveMasterIds(const std::vector<std::string> &ids);
+        void dropMaster(const std::string &userid);
+        std::string memberDisplayName(const std::string &userid);
+        void tellJoinStaff(const std::string &text, const std::string &except);
+        void rememberJoinDecision(int64_t id, const std::string &verb, const std::string &by);
+        bool joinAlreadyHandled(int64_t id, std::string &reply);
         bool requestAgentFriend(const std::string &address, std::string &error_message);
         std::string buildSignerProofPayload(std::time_t timestamp);
         std::string joinedSigners();

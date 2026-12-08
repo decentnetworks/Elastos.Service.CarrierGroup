@@ -22,13 +22,18 @@ namespace chatrobot {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     }
 
-    // Commands only the creator may run whose handlers stay silent for anyone
-    // else; ChatRobotCmd::Do refuses them for non-creators with a reply.
+    // Only the creator. ChatRobotCmd::Do refuses anyone else, including a master.
     // (/agent, /signer, /ens, /profile, /unblock, /unmute reply on their own.)
     inline bool isCreatorOnlyCommand(const std::string &name) {
-        return name == "b" || name == "block" || name == "d" || name == "del"
-               || name == "u" || name == "update" || name == "e" || name == "exit"
-               || name == "pending" || name == "approve" || name == "reject" || name == "join";
+        return name == "d" || name == "del" || name == "u" || name == "update"
+               || name == "e" || name == "exit" || name == "master";
+    }
+
+    // The creator, and a master the creator appointed. Anyone else gets the
+    // same "for the group's creator" reply.
+    inline bool isMasterCommand(const std::string &name) {
+        return name == "b" || name == "block" || name == "pending" || name == "approve"
+               || name == "reject" || name == "join";
     }
 
 }  // namespace chatrobot

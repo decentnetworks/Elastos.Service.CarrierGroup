@@ -75,6 +75,21 @@ int main() {
     CHECK(joinModeText(true).find("/join approve") != std::string::npos);
     CHECK(joinModeText(false).find("/join open") != std::string::npos);
 
+    // New group file sets approve. An old group (no file, no meta) stays open.
+    // A mode already stored is not overwritten.
+    CHECK(joinModeAfterCreate("", "approve\n") == "approve");
+    CHECK(joinModeAfterCreate("", "") == "");
+    CHECK(joinModeAfterCreate("open", "approve") == "open");
+    CHECK(!joinModeIsApprove(joinModeAfterCreate("", "")));
+
+    JoinDecision kept;
+    auto decided = parseJoinDecisions("1 approved rio\n2 rejected sam\n");
+    CHECK(decided.size() == 2);
+    CHECK(findJoinDecision(decided, 1, kept) && kept.verb == "approved" && kept.by == "rio");
+    CHECK(joinHandledReply(1) == "#1 already handled.");
+    CHECK(joinDecisionNotice(1, "approved", "rio") == "#1 approved by rio");
+    CHECK(formatJoinDecisions(decided) == "1 approved rio\n2 rejected sam\n");
+
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

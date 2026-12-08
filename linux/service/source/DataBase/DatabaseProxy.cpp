@@ -1142,6 +1142,13 @@ namespace chatrobot {
                    "SQLite express_backlog_table statement execution error: %s\n", errMsg);
             return 1;
         }
+        const char *create_cmd_seen = "CREATE TABLE IF NOT EXISTS express_command_seen (Friendid TEXT NOT NULL, PostUs INTEGER NOT NULL, BodyHash INTEGER NOT NULL, PRIMARY KEY (Friendid, PostUs, BodyHash))";
+        rv = sqlite3_exec(mDb, create_cmd_seen, callback, this, &errMsg);
+        if (rv != SQLITE_OK) {
+            Log::I(DatabaseProxy::TAG,
+                   "SQLite express_command_seen statement execution error: %s\n", errMsg);
+            return 1;
+        }
         const char *create_meta_table = "CREATE TABLE IF NOT EXISTS service_meta (Key TEXT PRIMARY KEY, Value INTEGER)";
         rv = sqlite3_exec(mDb, create_meta_table, callback, this, &errMsg);
         if (rv != SQLITE_OK) {
@@ -1233,6 +1240,28 @@ namespace chatrobot {
         }
         sqlite3_finalize(stmt);
         return inserted;
+    }
+
+    bool DatabaseProxy::rememberExpressCommand(const std::string &friend_id, int64_t post_us,
+                                               uint64_t body_hash) {
+        MUTEX_LOCKER locker_sync_data(_SyncedMessageList);
+        sqlite3_stmt *stmt = nullptr;
+        const char *sql = "insert or ignore into express_command_seen (Friendid, PostUs, BodyHash) values(?,?,?);";
+        if (sqlite3_prepare_v2(mDb, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            Log::I(TAG, "rememberExpressCommand prepare error: %s", sqlite3_errmsg(mDb));
+            return true;   // don't drop a command because the table failed
+        }
+        sqlite3_bind_text(stmt, 1, friend_id.data(), static_cast<int>(friend_id.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(post_us));
+        sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(body_hash));
+        bool first = true;
+        if (sqlite3_step(stmt) != SQLITE_DONE) {
+            Log::I(TAG, "rememberExpressCommand step error: %s", sqlite3_errmsg(mDb));
+        } else {
+            first = sqlite3_changes(mDb) > 0;
+        }
+        sqlite3_finalize(stmt);
+        return first;
     }
 
     void DatabaseProxy::dedupeExpressBacklog() {

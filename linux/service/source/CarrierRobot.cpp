@@ -19,6 +19,7 @@ using namespace std;
 #include <thread>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -32,6 +33,8 @@ using namespace std;
 #include <Tools/CommandText.h>
 #include <Tools/MemberList.h>
 #include <Tools/JoinRequests.h>
+#include <Tools/ExpressCursor.h>
+#include <Tools/Masters.h>
 #include "CarrierRobot.h"
 #include "ErrCode.h"
 
@@ -527,7 +530,8 @@ namespace chatrobot {
                 }
             }
             carrier_robot->updateMemberInfo(fid, nickanme, status);
-            if (status == ElaConnectionStatus_Connected && carrier_robot->isGroupCreator(friendid)) {
+            if (status == ElaConnectionStatus_Connected
+                && (carrier_robot->isGroupCreator(friendid) || carrier_robot->isGroupMaster(friendid))) {
                 carrier_robot->tellCreatorPendingJoins();
             }
 
@@ -731,6 +735,15 @@ namespace chatrobot {
         // or refused one gets a private reply. Commands (and so their replies) count under
         // the anti-flood rate limits, except the creator's, so /unmute always works.
         if (!agent_envelope && isSlashCommand(msg)) {
+            // Commands are not stored, so the message-table duplicate check above
+            // cannot see them. Remember this one; a later pull of the same
+            // Express message must not run it again.
+            if (offline && !mDatabaseProxy->rememberExpressCommand(
+                    *friend_id, post_time, expressBodyHash(msg))) {
+                Log::I(TAG, "addMessgae express command duplicate dropped: from=%s len=%zu",
+                       friend_id->c_str(), msg.size());
+                return;
+            }
             if (!isGroupCreator(*friend_id) && !floodAllows(*friend_id, msg, false)) {
                 return;
             }
@@ -801,6 +814,40 @@ namespace chatrobot {
         mDatabaseProxy->updateGroupNickName(std::make_shared<std::string>(name));
     }
 
+    void CarrierRobot::loadInitialJoinMode(const char *data_dir) {
+        const std::string path = std::string(data_dir) + "/initial-join-mode.txt";
+        const std::string existing = mDatabaseProxy->getMetaText("join.mode");
+        std::ifstream in(path);
+        std::string raw;
+        if (in) raw.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        in.close();
+        const std::string mode = joinModeAfterCreate(existing, raw);
+        if (existing.empty() && mode == "approve") {
+            if (!mDatabaseProxy->setMetaText("join.mode", "approve")) return;
+            Log::I(TAG, "join mode approve (new group)");
+        }
+        if (!raw.empty()) std::remove(path.c_str());
+    }
+
+    void CarrierRobot::repairExpressStateFile(const char *data_dir) {
+        const std::string path = std::string(data_dir) + "/express_state.dat";
+        std::ifstream in(path);
+        if (!in) return;
+        const std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        int repaired = 0;
+        const uint64_t now = static_cast<uint64_t>(getTimeStamp());
+        const std::string next = repairExpressState(body, now, repaired);
+        if (repaired == 0) return;
+        std::ofstream out(path, std::ios::out | std::ios::trunc);
+        if (!out) {
+            Log::I(TAG, "express cursor repair could not write %s", path.c_str());
+            return;
+        }
+        out << next;
+        Log::I(TAG, "express cursors repaired: %d (bad values replaced with now, us)", repaired);
+    }
+
     int CarrierRobot::start(const char *data_dir, int service_id, int my_socket_fd) {
         mMySocketFd = my_socket_fd;
         mServiceId = service_id;
@@ -809,6 +856,8 @@ namespace chatrobot {
         mLocalPath = std::make_shared<std::string>(data_dir);
         mDatabaseProxy->startDb(data_dir);
         loadInitialGroupName(data_dir);
+        loadInitialJoinMode(data_dir);
+        repairExpressStateFile(data_dir);
         seedFloodGuard();
         memset(&carrierOpts, 0, sizeof(carrierOpts));
         memset(&carrierCallbacks, 0, sizeof(carrierCallbacks));
@@ -1538,6 +1587,73 @@ namespace chatrobot {
                && mCreaterFriendId->compare(friend_id) == 0;
     }
 
+    std::vector<std::string> CarrierRobot::masterIds() {
+        return parseMasterList(mDatabaseProxy->getMetaText("group.masters"));
+    }
+
+    void CarrierRobot::saveMasterIds(const std::vector<std::string> &ids) {
+        mDatabaseProxy->setMetaText("group.masters", formatMasterList(ids));
+    }
+
+    void CarrierRobot::dropMaster(const std::string &userid) {
+        auto ids = masterIds();
+        if (!masterListRemove(ids, userid)) return;
+        saveMasterIds(ids);
+        Log::I(TAG, "master dropped (no longer a member): %s", userid.c_str());
+    }
+
+    bool CarrierRobot::isGroupMaster(const std::string &friend_id) {
+        if (friend_id.empty() || !masterListHas(masterIds(), friend_id)) return false;
+        if (mDatabaseProxy->getMemberInfo(std::make_shared<std::string>(friend_id)).get() == nullptr) {
+            dropMaster(friend_id);
+            return false;
+        }
+        return true;
+    }
+
+    std::string CarrierRobot::memberDisplayName(const std::string &userid) {
+        auto m = mDatabaseProxy->getMemberInfo(std::make_shared<std::string>(userid));
+        if (!m) return shortUserId(userid);
+        m->Lock();
+        const std::string name = m->mNickName ? *m->mNickName : std::string();
+        m->UnLock();
+        if (name.empty()) return shortUserId(userid);
+        return memberListName(name, kMemberListNameBytes);
+    }
+
+    void CarrierRobot::tellJoinStaff(const std::string &text, const std::string &except) {
+        auto once = std::vector<std::string>();
+        auto send_one = [&](const std::string &id) {
+            if (id.empty() || id == except) return;
+            for (const auto &sent : once) if (sent == id) return;
+            once.push_back(id);
+            sendCommandResponse(id, text);
+        };
+        if (mCreaterFriendId.get() != nullptr) send_one(*mCreaterFriendId);
+        for (const auto &id : masterIds()) {
+            if (mDatabaseProxy->getMemberInfo(std::make_shared<std::string>(id)).get() == nullptr) continue;
+            send_one(id);
+        }
+    }
+
+    void CarrierRobot::rememberJoinDecision(int64_t id, const std::string &verb, const std::string &by) {
+        auto rows = parseJoinDecisions(mDatabaseProxy->getMetaText("join.handled"));
+        rows.erase(std::remove_if(rows.begin(), rows.end(),
+                                  [&](const JoinDecision &d) { return d.id == id; }), rows.end());
+        rows.push_back({id, verb, by});
+        if (rows.size() > 40) rows.erase(rows.begin(), rows.end() - 40);
+        mDatabaseProxy->setMetaText("join.handled", formatJoinDecisions(rows));
+    }
+
+    bool CarrierRobot::joinAlreadyHandled(int64_t id, std::string &reply) {
+        JoinDecision d;
+        if (!findJoinDecision(parseJoinDecisions(mDatabaseProxy->getMetaText("join.handled")), id, d)) {
+            return false;
+        }
+        reply = joinHandledReply(id);
+        return true;
+    }
+
     void CarrierRobot::helpCmd(const std::vector<std::string> &args, const std::string &message) {
         if (args.size() >= 2) {
             // Do() appends the sender's userid last; "/help x" must not reply to "x".
@@ -1701,7 +1817,12 @@ namespace chatrobot {
         if (args.size() < 2) return;
         const std::string sender = args.back();
         const std::string verb = block ? "block" : "del";
-        if (!isGroupCreator(sender)) return;   // Do() already refused non-creators
+        // /del stays with the creator. A master may /block.
+        if (block) {
+            if (!isGroupCreator(sender) && !isGroupMaster(sender)) return;
+        } else if (!isGroupCreator(sender)) {
+            return;
+        }
         const std::string query = targetArg(args);
         if (query.empty()) {
             sendCommandResponse(sender, "Usage: /" + verb + " <number|userid|name>. Type /list for numbers.");
@@ -1744,6 +1865,7 @@ namespace chatrobot {
             mDatabaseProxy->setBlockName(userid, name);
         }
         mDatabaseProxy->removeMember(userid);
+        dropMaster(userid);
         if (ela_remove_friend(mCarrier.get(), userid.c_str()) != 0) {
             Log::I(TAG, "%s: remove friend %s failed (0x%x)", verb.c_str(), userid.c_str(), ela_get_error());
         }
@@ -2510,6 +2632,7 @@ namespace chatrobot {
             mDatabaseProxy->setBlockName(friend_id, blocked_name);
         }
         mDatabaseProxy->removeMember(friend_id);
+        dropMaster(friend_id);
         if (ela_remove_friend(mCarrier.get(), friend_id.c_str()) != 0) {
             Log::I(TAG, "flood block: remove friend %s failed (0x%x)", friend_id.c_str(), ela_get_error());
         }
@@ -2580,10 +2703,11 @@ namespace chatrobot {
         }
         Log::I(TAG, "join held #%lld from=%s name_len=%zu hello_len=%zu new=%d", static_cast<long long>(id),
                friendid.c_str(), name.size(), hello.size(), is_new ? 1 : 0);
-        if (!is_new || mCreaterFriendId.get() == nullptr) return;   // toxcore re-sends requests: tell once
+        if (!is_new) return;   // toxcore re-sends requests: tell once
+        if (mCreaterFriendId.get() == nullptr && masterIds().empty()) return;
         JoinRequest r;
         if (!mDatabaseProxy->getJoinRequest(id, r)) return;
-        sendCommandResponse(*mCreaterFriendId, joinRequestNotice(r));
+        tellJoinStaff(joinRequestNotice(r), "");
         std::shared_ptr<MemberInfo> creator = mDatabaseProxy->getMemberInfo(mCreaterFriendId);
         bool online = false;
         if (creator.get() != nullptr) {
@@ -2644,8 +2768,9 @@ namespace chatrobot {
     // The creator just came online: one line if requests arrived while they were away.
     void CarrierRobot::tellCreatorPendingJoins() {
         const size_t unnotified = mDatabaseProxy->countJoinRequests(true);
-        if (unnotified == 0 || mCreaterFriendId.get() == nullptr) return;
-        sendCommandResponse(*mCreaterFriendId, joinPendingSummary(mDatabaseProxy->countJoinRequests(false)));
+        if (unnotified == 0) return;
+        if (mCreaterFriendId.get() == nullptr && masterIds().empty()) return;
+        tellJoinStaff(joinPendingSummary(mDatabaseProxy->countJoinRequests(false)), "");
         mDatabaseProxy->markJoinRequestsNotified();
     }
 
@@ -2661,6 +2786,11 @@ namespace chatrobot {
         const int64_t n = joinRequestNumberArg(args);
         JoinRequest r;
         if (n < 0 || !mDatabaseProxy->getJoinRequest(n, r)) {
+            std::string handled;
+            if (n >= 0 && joinAlreadyHandled(n, handled)) {
+                sendCommandResponse(sender, handled);
+                return;
+            }
             sendCommandResponse(sender, n < 0 ? "Usage: /approve <n>. Type /pending."
                                               : "No join request #" + std::to_string(n) + ". Type /pending.");
             return;
@@ -2679,9 +2809,12 @@ namespace chatrobot {
             return;
         }
         mDatabaseProxy->deleteJoinRequest(n);
-        Log::I(TAG, "join approved #%lld from=%s by creator", static_cast<long long>(n), r.friendid.c_str());
+        const std::string by = memberDisplayName(sender);
+        rememberJoinDecision(n, "approved", by);
+        Log::I(TAG, "join approved #%lld from=%s by %s", static_cast<long long>(n), r.friendid.c_str(), sender.c_str());
         sendCommandResponse(sender, "Approved #" + std::to_string(n) + " (" + memberListName(r.name, kJoinNameBytes) +
                                     "). They join when they next come online.");
+        tellJoinStaff(joinDecisionNotice(n, "approved", by), sender);
     }
 
     void CarrierRobot::rejectCmd(const std::vector<std::string> &args) {
@@ -2690,14 +2823,94 @@ namespace chatrobot {
         const int64_t n = joinRequestNumberArg(args);
         JoinRequest r;
         if (n < 0 || !mDatabaseProxy->getJoinRequest(n, r)) {
+            std::string handled;
+            if (n >= 0 && joinAlreadyHandled(n, handled)) {
+                sendCommandResponse(sender, handled);
+                return;
+            }
             sendCommandResponse(sender, n < 0 ? "Usage: /reject <n>. Type /pending."
                                               : "No join request #" + std::to_string(n) + ". Type /pending.");
             return;
         }
         mDatabaseProxy->rejectJoinRequest(n, static_cast<int64_t>(getTimeStamp() / 1000));
-        Log::I(TAG, "join rejected #%lld from=%s by creator", static_cast<long long>(n), r.friendid.c_str());
+        const std::string by = memberDisplayName(sender);
+        rememberJoinDecision(n, "rejected", by);
+        Log::I(TAG, "join rejected #%lld from=%s by %s", static_cast<long long>(n), r.friendid.c_str(), sender.c_str());
         sendCommandResponse(sender, "Rejected #" + std::to_string(n) + " (" + memberListName(r.name, kJoinNameBytes) +
                                     "). Their requests are ignored for 7 days.");
+        tellJoinStaff(joinDecisionNotice(n, "rejected", by), sender);
+    }
+
+    void CarrierRobot::masterCmd(const std::vector<std::string> &args) {
+        if (args.size() < 2) return;
+        const std::string sender = args.back();
+        if (!isGroupCreator(sender)) {
+            sendCommandResponse(sender, "Only the group's creator can appoint a master.");
+            return;
+        }
+        auto ids = masterIds();
+        if (args.size() == 2) {
+            if (ids.empty()) {
+                sendCommandResponse(sender, "No masters. /master add <number|name> appoints one. Type /list for numbers.");
+                return;
+            }
+            std::string reply = "Masters:\n";
+            for (const auto &id : ids) {
+                int index = -1;
+                for (const auto &c : memberCandidates()) if (c.userid == id) index = c.index;
+                if (index < 0) continue;   // left; dropped on the next check
+                reply += std::to_string(index) + ": " + memberDisplayName(id) + " (" + shortUserId(id) + ")\n";
+            }
+            reply += "/master remove <number|name> drops one.";
+            sendCommandResponse(sender, reply);
+            return;
+        }
+        const std::string action = args[1];
+        if (action != "add" && action != "remove") {
+            sendCommandResponse(sender, "Usage: /master add <number|name> | /master remove <number|name> | /master");
+            return;
+        }
+        std::string query;
+        for (size_t i = 2; i + 1 < args.size(); i++) {
+            if (!query.empty()) query += " ";
+            query += args[i];
+        }
+        if (query.empty()) {
+            sendCommandResponse(sender, "Usage: /master " + action + " <number|name>. Type /list for numbers.");
+            return;
+        }
+        TargetMatch r = resolveTarget(query, memberCandidates());
+        if (r.kind == TargetMatch::Many) {
+            sendCommandResponse(sender, formatTargetMatches("master " + action, query, r.matches));
+            return;
+        }
+        if (r.kind != TargetMatch::One) {
+            sendCommandResponse(sender, "No member matches \"" + memberListName(query, 40) + "\". Type /list.");
+            return;
+        }
+        const std::string &userid = r.matches[0].userid;
+        const std::string shown = memberDisplayName(userid);
+        if (action == "add") {
+            if (isGroupCreator(userid)) {
+                sendCommandResponse(sender, "You are the creator. Masters are other members.");
+                return;
+            }
+            if (!masterListAdd(ids, userid)) {
+                sendCommandResponse(sender, shown + " is already a master.");
+                return;
+            }
+            saveMasterIds(ids);
+            Log::I(TAG, "master added %s by creator", userid.c_str());
+            sendCommandResponse(sender, shown + " is now a master. They can approve joins and block members.");
+            return;
+        }
+        if (!masterListRemove(ids, userid)) {
+            sendCommandResponse(sender, shown + " is not a master.");
+            return;
+        }
+        saveMasterIds(ids);
+        Log::I(TAG, "master removed %s by creator", userid.c_str());
+        sendCommandResponse(sender, shown + " is no longer a master.");
     }
 
     // /unblock <userid>   creator: lift a block (manual or automatic) and its mutes.
