@@ -14,16 +14,23 @@ int main() {
     JoinRequest r;
     r.id = 12; r.friendid = "9qJwpGJDxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"; r.name = "rio"; r.hello = "hi, I'd like to join";
     std::string n = joinRequestNotice(r);
-    CHECK(n == "Join request #12 from rio: \"hi, I'd like to join\"\n"
-               "Type /approve 12 to let them in, /reject 12 to drop it. /pending lists all.");
+    CHECK(n == std::string("Join request #12 from rio: \"hi, I'd like to join\"\n"
+               "Type /approve 12 to let them in, /reject 12 to drop it. /pending lists all.")
+               + joinRequestButtons("12"));
     CHECK(n.find(r.friendid) == std::string::npos);
+    CHECK(n.find("\"send\":\"/approve 12\"") != std::string::npos);
+    CHECK(n.find("\"send\":\"/reject 12\"") != std::string::npos);
+    CHECK(n.find("\"style\":\"primary\"") != std::string::npos);
+    CHECK(n.find("\"style\":\"danger\"") != std::string::npos);
 
     // Worst-case notice: long multi-byte name and hello, newlines in them.
     JoinRequest w;
     w.id = 999999999;
     for (int i = 0; i < 200; i++) { w.name += "\xE5\x90\x8D"; w.hello += "\xE5\x90\x8D\n"; }
     std::string wn = joinRequestNotice(w);
-    CHECK(wn.size() < 1000);
+    CHECK(wn.size() < 1024);
+    CHECK(wn.find("```beagle-buttons") != std::string::npos);
+    CHECK(wn.find("\"send\":\"/approve 999999999\"") != std::string::npos);
     CHECK(wn.find("\n") == wn.find("\nType /approve"));   // the only newline is the separator
     r.hello = "";
     CHECK(joinRequestNotice(r).find("rio\nType") != std::string::npos);

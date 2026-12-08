@@ -62,12 +62,36 @@ namespace chatrobot {
         return v < 1 ? -1 : static_cast<int64_t>(v);
     }
 
+    // One-line card the app renders as Approve / Reject. The send text is the
+    // same /approve and /reject the creator can still type. Spec: beagle-buttons.
+    inline std::string joinRequestButtons(const std::string &n) {
+        return std::string("\n```beagle-buttons\n")
+               + "{\"v\":1,\"type\":\"beagle_buttons\",\"buttons\":["
+               + "{\"label\":\"Approve\",\"label_zh\":\"\xe5\x90\x8c\xe6\x84\x8f\","
+               + "\"send\":\"/approve " + n + "\",\"style\":\"primary\"},"
+               + "{\"label\":\"Reject\",\"label_zh\":\"\xe6\x8b\x92\xe7\xbb\x9d\","
+               + "\"send\":\"/reject " + n + "\",\"style\":\"danger\"}]}\n```";
+    }
+
     inline std::string joinRequestNotice(const JoinRequest &r) {
         const std::string n = std::to_string(r.id);
-        std::string out = "Join request #" + n + " from " + memberListName(r.name, kJoinNameBytes);
-        if (!r.hello.empty()) out += ": \"" + memberListName(r.hello, kJoinHelloBytes) + "\"";
-        out += "\nType /approve " + n + " to let them in, /reject " + n + " to drop it. /pending lists all.";
-        return out;
+        const std::string fence = joinRequestButtons(n);
+        const std::string tail = "\nType /approve " + n + " to let them in, /reject " + n +
+                                 " to drop it. /pending lists all.";
+        const std::string head = "Join request #" + n + " from " + memberListName(r.name, kJoinNameBytes);
+        std::string hello_part;
+        if (!r.hello.empty()) {
+            const size_t used = head.size() + tail.size() + fence.size();
+            // ": \"" + hello + "\"" is 4 bytes plus the hello. memberListName may add "…".
+            const size_t room = (used + 4 < 1024) ? (1023 - used - 4) : 0;
+            size_t cap = room > 3 ? room - 3 : 0;
+            if (cap > kJoinHelloBytes) cap = kJoinHelloBytes;
+            if (cap > 0) {
+                const std::string hello = memberListName(r.hello, cap);
+                if (used + 4 + hello.size() < 1024) hello_part = ": \"" + hello + "\"";
+            }
+        }
+        return head + hello_part + tail + fence;
     }
 
     inline std::string joinPendingSummary(size_t count) {
