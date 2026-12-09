@@ -33,12 +33,12 @@ int main() {
     for (int i = 1; i <= 507; i++) g1.push_back({i, "member " + std::to_string(i), i % 42 == 0});
 
     std::string p1 = formatMemberPage(g1, 1);
-    CHECK(p1.find("Members 1\xE2\x80\x93" "20 of 507 (12 online)\n") == 0);
-    CHECK(p1.find("1: member 1\n") != std::string::npos);
-    CHECK(p1.find("20: member 20\n") != std::string::npos);
+    CHECK(p1.find("Members 1\xE2\x80\x93" "20 of 507 (12 online)\n\n") == 0);
+    CHECK(p1.find("\n- 1: member 1\n") != std::string::npos);
+    CHECK(p1.find("\n- 20: member 20\n\n") != std::string::npos);      // blank line: the footer is not part of the list
     CHECK(p1.find("21: member 21") == std::string::npos);
     CHECK(p1.find("\xE2\x80\xA6 and 487 more. Type /list 2.") != std::string::npos);
-    CHECK(lines(p1) == 22);                                  // header + 20 + footer
+    CHECK(lines(p1) == 24);                                  // header, blank, 20, blank, footer
 
     std::string p26 = formatMemberPage(g1, 26);              // last page: 501..507
     CHECK(p26.find("Members 501\xE2\x80\x93" "507 of 507") == 0);
@@ -46,7 +46,7 @@ int main() {
     CHECK(p26.find("more") == std::string::npos);
     CHECK(p26.back() != '\n');
     CHECK(formatMemberPage(g1, 27) == "No page 27. 507 members, 26 pages. Type /list 1.");
-    CHECK(formatMemberPage(g1, 3).find("42: member 42 (online)\n") != std::string::npos);
+    CHECK(formatMemberPage(g1, 3).find("- 42: member 42 (online)\n") != std::string::npos);
 
     // Worst case stays under one Carrier message: 5-digit indexes, every name
     // long and 3-byte UTF-8, everyone online.
@@ -72,7 +72,7 @@ int main() {
 
     // Small groups: one page, no footer.
     std::vector<MemberLine> g2 = {{1, "creator", true}, {2, "bob", false}};
-    CHECK(formatMemberPage(g2, 1) == "Members 1\xE2\x80\x93" "2 of 2 (1 online)\n1: creator (online)\n2: bob");
+    CHECK(formatMemberPage(g2, 1) == "Members 1\xE2\x80\x93" "2 of 2 (1 online)\n\n- 1: creator (online)\n- 2: bob");
     CHECK(formatMemberPage({}, 1) == "No members.");
 
     // Page argument: Do() appends the sender userid as the last arg.

@@ -21,7 +21,7 @@ namespace chatrobot {
     };
 
     constexpr size_t kMemberListPageSize = 20;
-    constexpr size_t kMemberListNameBytes = 24;
+    constexpr size_t kMemberListNameBytes = 22;   // was 24; "- " per line needed the room under kMemberListMaxReply
     constexpr size_t kMemberListMaxReply = 1000;   // < CARRIER_MAX_APP_MESSAGE_LEN (1024)
 
     // At most max_bytes of s, cut at a UTF-8 character boundary, "…" appended
@@ -65,14 +65,18 @@ namespace chatrobot {
         std::string out;
         if (total == 0) return "No members.";
         out += "Members " + std::to_string(first + 1) + "\xE2\x80\x93" + std::to_string(last) +
-               " of " + std::to_string(total) + " (" + std::to_string(online) + " online)\n";
+               " of " + std::to_string(total) + " (" + std::to_string(online) + " online)\n\n";
         for (size_t i = first; i < last; i++) {
             const MemberLine &m = all[i];
-            out += std::to_string(m.index) + ": " + memberListName(m.name, name_bytes) +
+            // "- " makes each member its own line where the client renders Markdown
+            // (every Beagle app does): bare "\n"-separated lines ran together into
+            // one paragraph (Weili 12-08). Not "1." — Markdown renumbers ordered
+            // lists, and the number here must stay the index /del and /block take.
+            out += "- " + std::to_string(m.index) + ": " + memberListName(m.name, name_bytes) +
                    (m.online ? " (online)" : "") + "\n";
         }
         if (last < total) {
-            out += "\xE2\x80\xA6 and " + std::to_string(total - last) + " more. Type /list " +
+            out += "\n\xE2\x80\xA6 and " + std::to_string(total - last) + " more. Type /list " +
                    std::to_string(page + 1) + ".";
         } else if (!out.empty() && out.back() == '\n') {
             out.pop_back();
