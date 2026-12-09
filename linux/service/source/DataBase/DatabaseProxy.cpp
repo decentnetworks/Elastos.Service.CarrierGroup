@@ -995,6 +995,13 @@ namespace chatrobot {
 
     void DatabaseProxy::syncMemberList() {
         MUTEX_LOCKER locker_sync_data(_SyncedMemberList);
+        // Loaded once, when the group starts. Nobody is connected yet: every member is
+        // offline until the SDK reports a connection (OnCarrierFriendConnection). The stored
+        // Status is whatever it was when the process last ran, and trusting it made a group
+        // that restarted send the creator's join card to a phone that wasn't connected, mark
+        // it delivered and skip the "requests waiting" note on reconnect (Noor's request #4
+        // to healthcare, 2026-12-08 16:47 PT; every member there read "online").
+        sqlite3_exec(mDb, "UPDATE member_table SET Status=1;", nullptr, nullptr, nullptr);
         //查询一条记录
         char **azResult;   //二维数组存放结果
         char *errMsg = NULL;
@@ -1026,10 +1033,7 @@ namespace chatrobot {
 
         if (nrow != 0 && ncolumn != 0) {     //有查询结果,不包含表头所占行数
             for (int i = 1; i <= nrow; i++) {        // 第0行为数据表头
-                int status = 1;
-                if (azResult[5 * i + 3] != nullptr) {
-                    status = atoi(azResult[5 * i + 3]);
-                }
+                const int status = 1;   // offline until connected (see above)
                 mMemberList->push_back(std::make_shared<MemberInfo>(
                         std::make_shared<std::string>(azResult[5*i + 1]),
                         std::make_shared<std::string>(azResult[5*i + 2]),
