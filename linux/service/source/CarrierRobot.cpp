@@ -2771,12 +2771,22 @@ namespace chatrobot {
         sendCommandResponse(sender, reply);
     }
 
-    // The creator just came online: one line if requests arrived while they were away.
+    // The creator (or a master) just came online: the Approve/Reject card of each request that
+    // arrived while they were away, as if it had just come in (Weili 12-08: "push me the card");
+    // past kJoinCardsOnReconnect cards, one line pointing at /pending.
     void CarrierRobot::tellCreatorPendingJoins() {
-        const size_t unnotified = mDatabaseProxy->countJoinRequests(true);
-        if (unnotified == 0) return;
+        const std::vector<JoinRequest> unseen = mDatabaseProxy->listUnnotifiedJoinRequests();
+        if (unseen.empty()) return;
         if (mCreaterFriendId.get() == nullptr && masterIds().empty()) return;
-        tellJoinStaff(joinPendingSummary(mDatabaseProxy->countJoinRequests(false)), "");
+        constexpr size_t kJoinCardsOnReconnect = 3;
+        for (size_t i = 0; i < unseen.size() && i < kJoinCardsOnReconnect; i++) {
+            tellJoinStaff(joinRequestNotice(unseen[i]), "");
+        }
+        if (unseen.size() > kJoinCardsOnReconnect) {
+            tellJoinStaff(joinPendingSummary(mDatabaseProxy->countJoinRequests(false)), "");
+        }
+        Log::I(TAG, "join cards on reconnect: %zu unseen, %zu cards", unseen.size(),
+               unseen.size() < kJoinCardsOnReconnect ? unseen.size() : kJoinCardsOnReconnect);
         mDatabaseProxy->markJoinRequestsNotified();
     }
 

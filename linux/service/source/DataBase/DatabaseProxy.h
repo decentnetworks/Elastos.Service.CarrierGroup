@@ -114,6 +114,7 @@ namespace chatrobot {
         bool rejectJoinRequest(int64_t id, int64_t at_ms);
         bool getJoinRequest(int64_t id, chatrobot::JoinRequest& out);
         std::vector<chatrobot::JoinRequest> listJoinRequests();
+        std::vector<chatrobot::JoinRequest> listUnnotifiedJoinRequests();   // waiting, card not yet seen
         bool deleteJoinRequest(int64_t id);
         bool deleteJoinRequestsFrom(const std::string& friendid);
         size_t countJoinRequests(bool only_unnotified);

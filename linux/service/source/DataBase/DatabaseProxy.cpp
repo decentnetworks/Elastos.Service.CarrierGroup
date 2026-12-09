@@ -741,6 +741,19 @@ namespace chatrobot {
         return out;
     }
 
+    std::vector<chatrobot::JoinRequest> DatabaseProxy::listUnnotifiedJoinRequests() {
+        MUTEX_LOCKER locker_sync_data(_SyncedBlockMemberList);
+        std::vector<chatrobot::JoinRequest> out;
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(mDb, "SELECT id, Friendid, Name, Hello, RequestedAt FROM join_request_table WHERE RejectedAt=0 AND Notified=0 ORDER BY id;",
+                               -1, &stmt, nullptr) != SQLITE_OK) {
+            return out;
+        }
+        while (sqlite3_step(stmt) == SQLITE_ROW) out.push_back(joinRequestFromRow(stmt));
+        sqlite3_finalize(stmt);
+        return out;
+    }
+
     bool DatabaseProxy::rejectJoinRequest(int64_t id, int64_t at_ms) {
         MUTEX_LOCKER locker_sync_data(_SyncedBlockMemberList);
         sqlite3_stmt *stmt = nullptr;
