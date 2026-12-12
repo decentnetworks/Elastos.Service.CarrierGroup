@@ -60,6 +60,19 @@ int main() {
         CHECK(validUtf8(p));
     }
     std::printf("worst-case page: %zu bytes\n", formatMemberPage(worst, 1).size());
+
+    // Muted members show their end time (2026-12-11); a page of muted worst cases still fits.
+    std::vector<MemberLine> g3 = {{1, "creator", true}, {2, "agent", true, 1797138044262LL}};
+    CHECK(formatMemberPage(g3, 1) ==
+          "Members 1\xE2\x80\x93" "2 of 2 (2 online)\n\n- 1: creator (online)\n- 2: agent (online) (muted until 12-13 05:00 UTC)");
+    for (auto &m : worst) m.muted_until_ms = 1797138044262LL;
+    for (size_t page = 1; page <= 3; page++) {
+        std::string p = formatMemberPage(worst, page);
+        CHECK(p.size() <= kMemberListMaxReply);
+        CHECK(validUtf8(p));
+        CHECK(p.find("(muted") != std::string::npos);
+    }
+    std::printf("worst-case page, all muted: %zu bytes\n", formatMemberPage(worst, 1).size());
     std::printf("group-1 page 1: %zu bytes\n", p1.size());
 
     // Names: truncated at a UTF-8 boundary, control characters removed.

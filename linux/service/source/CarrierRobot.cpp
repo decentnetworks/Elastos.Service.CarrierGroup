@@ -534,6 +534,9 @@ namespace chatrobot {
                 && (carrier_robot->isGroupCreator(friendid) || carrier_robot->isGroupMaster(friendid))) {
                 carrier_robot->tellCreatorPendingJoins();
             }
+            if (status == ElaConnectionStatus_Connected && carrier_robot->isGroupCreator(friendid)) {
+                carrier_robot->tellCreatorFloodNotices();
+            }
 
         }
     }
@@ -701,7 +704,7 @@ namespace chatrobot {
                 if (offline && !acceptOfflineCopy(*friend_id, *message.get(), send_time, post_time)) {
                     return;
                 }
-                if (!floodAllows(*friend_id, *message.get(), false)) {
+                if (!floodAllows(*friend_id, *message.get(), false, offline, post_time)) {
                     return;
                 }
                 mDatabaseProxy->addMessgae(friend_id, *message.get(), send_time,
@@ -744,7 +747,7 @@ namespace chatrobot {
                        friend_id->c_str(), msg.size());
                 return;
             }
-            if (!isGroupCreator(*friend_id) && !floodAllows(*friend_id, msg, false)) {
+            if (!isGroupCreator(*friend_id) && !floodAllows(*friend_id, msg, false, offline, post_time)) {
                 return;
             }
             std::string pre_cmd = msg + " " + *friend_id.get();
@@ -762,7 +765,7 @@ namespace chatrobot {
             ret = ChatRobotCmd::Do(this, pre_cmd, errMsg);
         }
         if (ret == ChatRobotCmd::kNotCommand || ret == ChatRobotCmd::kUnknownCommand) {
-            if (!floodAllows(*friend_id, msg, true)) {
+            if (!floodAllows(*friend_id, msg, true, offline, post_time)) {
                 return;
             }
             //save message
@@ -1676,7 +1679,9 @@ namespace chatrobot {
             const std::string friend_id = args.back();
             std::shared_ptr<std::vector<std::shared_ptr<MemberInfo>>> memberlist = mDatabaseProxy->getFriendList();
             std::vector<MemberLine> lines;
+            std::vector<std::string> uids;
             lines.reserve(memberlist->size());
+            uids.reserve(memberlist->size());
             for (size_t i = 0; i < memberlist->size(); i++) {
                 std::shared_ptr<MemberInfo> memberInfo = memberlist->at(i);
                 if (memberInfo.get() == nullptr) {
@@ -1686,7 +1691,16 @@ namespace chatrobot {
                 lines.push_back({memberInfo->mIndex,
                                  memberInfo->mNickName ? *memberInfo->mNickName.get() : std::string(),
                                  memberInfo->mStatus == 0});
+                uids.push_back(memberInfo->mFriendid ? *memberInfo->mFriendid : std::string());
                 memberInfo->UnLock();
+            }
+            {
+                // Muted members show their end time (2026-12-11: the creator could not see mutes).
+                MUTEX_LOCKER lock(mFloodMutex);
+                const int64_t now_ms = static_cast<int64_t>(getTimeStamp() / 1000);
+                for (size_t i = 0; mFloodGuard && i < lines.size(); i++) {
+                    if (!uids[i].empty()) lines[i].muted_until_ms = mFloodGuard->mutedUntil(uids[i], now_ms);
+                }
             }
             const size_t page = memberListPageArg(args);
             const std::string reply = formatMemberPage(lines, page);
@@ -2558,7 +2572,7 @@ namespace chatrobot {
 
     // ---------------------------------------------------------------------
     // Anti-flood (feedback#21). Rules and defaults: Tools/FloodGuard.h.
-    // Here: episode counting plus a 1-minute hold after a rate trip.
+    // Here: episode counting plus a hold after a rate trip until 10 min without sending.
     // ---------------------------------------------------------------------
     namespace {
         bool isCarrierUserId(const std::string &s) {
@@ -2596,18 +2610,23 @@ namespace chatrobot {
         mFloodGuard = std::move(guard);
     }
 
-    bool CarrierRobot::floodAllows(const std::string &friend_id, const std::string &text, bool is_text) {
+    bool CarrierRobot::floodAllows(const std::string &friend_id, const std::string &text, bool is_text,
+                                   bool offline, int64_t post_time) {
         FloodDecision d;
         {
             MUTEX_LOCKER lock(mFloodMutex);
             if (!mFloodGuard) return true;
             const bool never_block = isGroupCreator(friend_id) || mDatabaseProxy->hasSigner(friend_id);
-            d = mFloodGuard->check(friend_id, text, is_text,
-                                   static_cast<int64_t>(getTimeStamp() / 1000), never_block);
+            const int64_t now_us = static_cast<int64_t>(getTimeStamp());
+            // An Express copy is judged at the node's time for it (FloodGuard rule 4), when sane.
+            int64_t posted_us = offline ? normalizeToMicros(post_time) : 0;
+            if (posted_us > now_us) posted_us = 0;
+            d = mFloodGuard->check(friend_id, text, is_text, now_us / 1000, never_block, offline,
+                                   posted_us / 1000);
         }
         if (d.forward()) return true;
-        Log::I(TAG, "flood drop from=%s len=%zu reason=%s", friend_id.c_str(), text.size(),
-               d.reason.c_str());
+        Log::I(TAG, "flood drop from=%s len=%zu offline=%d reason=%s", friend_id.c_str(), text.size(),
+               offline ? 1 : 0, d.reason.c_str());
         if (d.muted_now) {
             const int64_t now_ms = static_cast<int64_t>(getTimeStamp() / 1000);
             mDatabaseProxy->addFloodMute(friend_id, now_ms, d.muted_until);
@@ -2617,11 +2636,68 @@ namespace chatrobot {
         if (!d.notice.empty()) {
             sendCommandResponse(friend_id, d.notice);
         }
+        if (d.muted_now || d.block_now) {
+            tellCreatorFloodAction(friend_id, d);   // before a block removes the member's name
+        }
         if (d.block_now) {
             Log::I(TAG, "flood block from=%s (muted 3 times in 7 days)", friend_id.c_str());
             blockMemberByFriendId(friend_id);
         }
         return false;
+    }
+
+    // The creator could not see mutes (2026-12-11): one private notice per mute or block, with
+    // who, until when and why. An offline creator gets it when they come back (last 3 kept).
+    void CarrierRobot::tellCreatorFloodAction(const std::string &friend_id, const FloodDecision &d) {
+        if (mCreaterFriendId.get() == nullptr || isGroupCreator(friend_id)) return;
+        const std::string notice = FloodGuard::creatorNotice(memberDisplayName(friend_id), friend_id, d);
+        const std::string creator = *mCreaterFriendId;
+        auto info = mDatabaseProxy->getMemberInfo(std::make_shared<std::string>(creator));
+        bool online = false;
+        if (info) {
+            info->Lock();
+            online = info->mStatus == 0;
+            info->UnLock();
+        }
+        Log::I(TAG, "flood creator notice about=%s online=%d", friend_id.c_str(), online ? 1 : 0);
+        if (online) {
+            sendCommandResponse(creator, notice);
+            return;
+        }
+        std::vector<std::string> kept;
+        const std::string stored = mDatabaseProxy->getMetaText("flood.creator_notices");
+        for (size_t start = 0; start < stored.size();) {
+            size_t end = stored.find('\x1e', start);
+            if (end == std::string::npos) end = stored.size();
+            if (end > start) kept.push_back(stored.substr(start, end - start));
+            start = end + 1;
+        }
+        kept.push_back(notice);
+        if (kept.size() > 3) kept.erase(kept.begin(), kept.end() - 3);
+        std::string joined;
+        for (const auto &k : kept) {
+            if (!joined.empty()) joined += '\x1e';
+            joined += k;
+        }
+        mDatabaseProxy->setMetaText("flood.creator_notices", joined);
+    }
+
+    void CarrierRobot::tellCreatorFloodNotices() {
+        if (mCreaterFriendId.get() == nullptr) return;
+        const std::string stored = mDatabaseProxy->getMetaText("flood.creator_notices");
+        if (stored.empty()) return;
+        mDatabaseProxy->setMetaText("flood.creator_notices", "");
+        size_t n = 0;
+        for (size_t start = 0; start < stored.size();) {
+            size_t end = stored.find('\x1e', start);
+            if (end == std::string::npos) end = stored.size();
+            if (end > start) {
+                sendCommandResponse(*mCreaterFriendId, stored.substr(start, end - start));
+                n++;
+            }
+            start = end + 1;
+        }
+        Log::I(TAG, "flood creator notices on reconnect: %zu", n);
     }
 
     void CarrierRobot::blockMemberByFriendId(const std::string &friend_id) {

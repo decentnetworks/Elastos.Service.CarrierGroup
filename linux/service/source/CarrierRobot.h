@@ -143,7 +143,11 @@ namespace chatrobot {
         void ensRun(const std::string &friend_id, const std::string &action, const std::string &arg);
         std::mutex mEnsMutex;
         // Anti-flood (feedback#21): false = do not store or forward this message.
-        bool floodAllows(const std::string &friend_id, const std::string &text, bool is_text);
+        // offline/post_time: an Express copy and the node's time for it, as the callback gave it.
+        bool floodAllows(const std::string &friend_id, const std::string &text, bool is_text,
+                         bool offline, int64_t post_time);
+        void tellCreatorFloodAction(const std::string &friend_id, const FloodDecision &d);
+        void tellCreatorFloodNotices();
         void seedFloodGuard();
         void blockMemberByFriendId(const std::string &friend_id);
         std::unique_ptr<FloodGuard> mFloodGuard;

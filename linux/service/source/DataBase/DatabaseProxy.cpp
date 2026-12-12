@@ -624,7 +624,9 @@ namespace chatrobot {
                                             const std::function<void(const std::string &, const std::string &, std::time_t)> &fn) {
         MUTEX_LOCKER locker_sync_data(_SyncedMessageList);
         sqlite3_stmt *stmt = nullptr;
-        if (sqlite3_prepare_v2(mDb, "SELECT Friendid, Msg, SendTimeStamp FROM message_table"
+        // An Express copy counts at the time it was written (FloodGuard rule 4), as it did live.
+        if (sqlite3_prepare_v2(mDb, "SELECT Friendid, Msg, CASE WHEN PostTimeStamp>0 AND PostTimeStamp<SendTimeStamp"
+                                    " THEN PostTimeStamp ELSE SendTimeStamp END FROM message_table"
                                     " WHERE SendTimeStamp>? ORDER BY SendTimeStamp;", -1, &stmt,
                                nullptr) != SQLITE_OK) {
             Log::I(TAG, "forEachMessageSince prepare error: %s", sqlite3_errmsg(mDb));
